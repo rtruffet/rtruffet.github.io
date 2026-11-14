@@ -95,6 +95,7 @@
   <section class="ds-tab-panel" id="tab-exercices">
     <div class="card">
     <h2>Structure du devoir</h2>
+    <p id="total-devoir" style="font-weight:600;margin-bottom:.75rem" aria-live="polite"></p>
     <div id="exercices-zone"></div>
 
     <hr style="margin:1rem 0">
@@ -340,6 +341,7 @@ async function removeGroupeFromDevoir(groupeId) {
 function renderExercices(exercices) {
   const zone = document.getElementById("exercices-zone");
   zone.innerHTML = "";
+  document.getElementById("total-devoir").textContent = "Total du devoir : 0 point";
 
   if (exercices.length === 0) {
     zone.innerHTML = "<p style='color:#888'>Aucun exercice.</p>";
@@ -355,8 +357,12 @@ function renderExercices(exercices) {
     const canMoveUp = idx > 0;
     const canMoveDown = idx < exercices.length - 1;
     div.innerHTML = `
-      <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:.4rem">
-        <strong>${ex.titre}</strong>
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:.5rem;flex-wrap:wrap;margin-bottom:.4rem">
+        <div style="display:flex;align-items:center;gap:.5rem;flex-wrap:wrap">
+          <input type="text" value="${escHtml(ex.titre)}" data-saved-title="${escHtml(ex.titre)}"
+            aria-label="Titre de l'exercice" onchange="updateExercice(${ex.id}, this)">
+          <span data-role="total-exercice"></span>
+        </div>
         <div style="display:flex;align-items:center;gap:.3rem">
           <button data-reorder="1" data-target="exercice" data-move="up" class="btn btn-neutral btn-sm" onclick="moveExercice(${ex.id}, -1, this)" ${!canMoveUp ? "disabled" : ""}>▲</button>
           <button data-reorder="1" data-target="exercice" data-move="down" class="btn btn-neutral btn-sm" onclick="moveExercice(${ex.id}, 1, this)" ${!canMoveDown ? "disabled" : ""}>▼</button>
@@ -375,6 +381,22 @@ function renderExercices(exercices) {
   }
 
   updateExerciceMoveButtons();
+  updatePointsTotals();
+}
+
+function updatePointsTotals() {
+  let totalDevoir = 0;
+  document.querySelectorAll("#exercices-zone .exercice-card").forEach(card => {
+    const total = Array.from(card.querySelectorAll('input[data-role="q-poids"]'))
+      .reduce((sum, input) => sum + Number(input.dataset.savedPoids), 0);
+    card.querySelector('[data-role="total-exercice"]').textContent = `Total : ${formatPoints(total)}`;
+    totalDevoir += total;
+  });
+  document.getElementById("total-devoir").textContent = `Total du devoir : ${formatPoints(totalDevoir)}`;
+}
+
+function formatPoints(total) {
+  return `${total.toLocaleString("fr-FR", { maximumFractionDigits: 10 })} point${total > 1 ? "s" : ""}`;
 }
 
 function renderQuestions(exerciceId, questions) {
@@ -415,9 +437,9 @@ function renderQuestions(exerciceId, questions) {
                onchange="updateQuestion(${q.id}, {enonce: this.value})">
       </td>
       <td style="padding:.3rem .5rem;border-bottom:1px solid #f0f0f0;text-align:center">
-         <input type="number" value="${q.poids}" min="0" step="0.5" style="width:58px;text-align:center" data-role="q-poids"
+         <input type="number" value="${q.poids}" min="0" step="0.5" style="width:58px;text-align:center" data-role="q-poids" data-saved-poids="${q.poids}"
            onkeydown="handlePoidsEnter(event, this)"
-               onchange="updateQuestion(${q.id}, {poids: parseFloat(this.value)})">
+               onchange="updateQuestion(${q.id}, {poids: Number(this.value)}, this)">
       </td>
       <td style="padding:.3rem .15rem;border-bottom:1px solid #f0f0f0;text-align:center">
         <div style="display:flex;gap:.25rem;justify-content:center;align-items:center;white-space:nowrap">
@@ -442,6 +464,32 @@ function renderQuestions(exerciceId, questions) {
 }
 
 /* ── Exercices ───────────────────────────────────────────────────────────── */
+
+async function updateExercice(id, input) {
+  const titre = input.value.trim();
+  if (!titre) {
+    input.value = input.dataset.savedTitle;
+    toast("Titre requis");
+    return;
+  }
+  input.disabled = true;
+  try {
+    const res = await fetch(`${API}/exercices/${id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ titre }),
+    });
+    if (!res.ok) throw new Error("Erreur modification du titre");
+    input.value = titre;
+    input.dataset.savedTitle = titre;
+    toast("Titre modifié");
+  } catch (err) {
+    input.value = input.dataset.savedTitle;
+    toast(err.message);
+  } finally {
+    input.disabled = false;
+  }
+}
 
 async function createExercice() {
   const titre = document.getElementById("exo-titre").value.trim();
@@ -468,8 +516,10 @@ async function deleteExercice(id) {
 
 async function createQuestion(exerciceId) {
   const enonce = document.getElementById(`q-enonce-${exerciceId}`).value.trim();
-  const poids  = parseFloat(document.getElementById(`q-poids-${exerciceId}`).value) || 1;
+  const poidsInput = document.getElementById(`q-poids-${exerciceId}`);
+  const poids = Number(poidsInput.value);
   if (!enonce) { toast("Énoncé requis"); return; }
+  if (!poidsInput.value || !Number.isFinite(poids) || poids < 0) { toast("Poids invalide"); return; }
 
   const res = await fetch(`${API}/exercices/${exerciceId}/questions`, {
     method: "POST",
@@ -483,13 +533,33 @@ async function createQuestion(exerciceId) {
   }
 }
 
-async function updateQuestion(id, fields) {
-  await fetch(`${API}/questions/${id}`, {
-    method: "PATCH",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(fields),
-  });
-  toast("Mis à jour");
+async function updateQuestion(id, fields, poidsInput) {
+  if (poidsInput && (!poidsInput.value || !Number.isFinite(fields.poids) || fields.poids < 0)) {
+    poidsInput.value = poidsInput.dataset.savedPoids;
+    toast("Poids invalide");
+    return;
+  }
+  if (poidsInput) poidsInput.disabled = true;
+  try {
+    const res = await fetch(`${API}/questions/${id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(fields),
+    });
+    if (!res.ok) throw new Error("Erreur modification question");
+    if (poidsInput) {
+      const question = await res.json();
+      poidsInput.value = question.poids;
+      poidsInput.dataset.savedPoids = question.poids;
+      updatePointsTotals();
+    }
+    toast("Mis à jour");
+  } catch (err) {
+    if (poidsInput) poidsInput.value = poidsInput.dataset.savedPoids;
+    toast(err.message);
+  } finally {
+    if (poidsInput) poidsInput.disabled = false;
+  }
 }
 
 async function deleteQuestion(id) {

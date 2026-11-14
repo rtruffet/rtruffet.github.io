@@ -1464,6 +1464,18 @@
 
     {
       const m = path.match(/^\/exercices\/(\d+)$/);
+      if (m && method === "PATCH") {
+        const exerciceId = toInt(m[1], 0);
+        const ex = db.exercices.find((e) => e.id === exerciceId);
+        if (!ex) return jsonResponse(404, { detail: "Exercice introuvable" });
+        const body = await requestJson(req);
+        const titre = String(body.titre || "").trim();
+        if (!titre) return jsonResponse(422, { detail: "Titre requis" });
+        ex.titre = titre;
+        touchDevoir(ex.devoir_id);
+        await saveDb();
+        return jsonResponse(200, deepClone(ex));
+      }
       if (m && method === "DELETE") {
         const exerciceId = toInt(m[1], 0);
         const ex = db.exercices.find((e) => e.id === exerciceId);
