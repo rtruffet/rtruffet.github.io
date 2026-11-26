@@ -69,6 +69,7 @@
     <strong>Raccourcis clavier :</strong>
     <span>←/→ question</span>
     <span>Ctrl/Cmd+←/→ exercice précédent/suivant</span>
+    <span>D = première question du premier exo</span>
     <span>Ctrl/Cmd+Entrée = finir exo</span>
     <span>↑/↓ élève</span>
     <span>0..9 = note 0, 10%..90%</span>
@@ -191,6 +192,7 @@ let rapidMode = false;
 let autoFocusEnabled = true;
 let recapTabMode = "eleve";
 let recapRenderToken = 0;
+let recapResultatsCache = new Map();
 let requestedQuestionId = Number.isNaN(questionParam) ? null : questionParam;
 
 /* ── Toast ───────────────────────────────────────────────────────────────── */
@@ -320,6 +322,12 @@ function handleGlobalShortcuts(evt) {
   if (key.toLowerCase() === "u" && !typing) {
     evt.preventDefault();
     toggleRapidMode();
+    return;
+  }
+
+  if (key.toLowerCase() === "d" && !typing && !evt.altKey && !evt.ctrlKey && !evt.metaKey) {
+    evt.preventDefault();
+    goToFirstQuestion();
     return;
   }
 
@@ -484,9 +492,11 @@ async function refreshCorrigeesCounter() {
     : `${API}/devoirs/${devoirId}/resultats`;
   const res = await fetch(url);
   const resultats = await res.json();
+  recapResultatsCache.set(groupeId, resultats);
   const total = resultats.length;
   const corrigees = resultats.filter(r => r.copie_corrigee).length;
   document.getElementById("corrigees-counter").textContent = `Copies corrigées : ${corrigees} / ${total}`;
+  if (recapTabMode === "eleve") renderRecapEleve();
 }
 
 async function applySearchFilter() {
@@ -887,6 +897,14 @@ function nextQuestion() {
   if (questionIdx < questions.length - 1) { questionIdx++; renderQuestion(); renderRecap(); focusCurrentNoteButton(); }
 }
 
+function goToFirstQuestion() {
+  if (!questions.length) return;
+  questionIdx = 0;
+  renderQuestion();
+  renderRecap();
+  focusCurrentNoteButton();
+}
+
 function goToAdjacentExercice(offset) {
   if (!questions.length) return;
   const currentKey = questions[questionIdx]?.exo_key;
@@ -966,6 +984,8 @@ function recapNoteCellStyle(touched, val) {
 function renderRecapEleve() {
   const body = document.getElementById("recap-body");
   if (questions.length === 0) { body.innerHTML = ""; return; }
+  const token = ++recapRenderToken;
+  const etudiantId = etudiants[etudiantIdx]?.id;
 
   let total      = 0;
   let poidsTotal = 0;
@@ -999,8 +1019,47 @@ function renderRecapEleve() {
     <tbody>${rows}</tbody>
   </table></div>`;
 
-  document.getElementById("recap-total").textContent =
-    `Total : ${total.toFixed(2)} / ${poidsTotal.toFixed(2)}`;
+  const recapTotal = document.getElementById("recap-total");
+  const totalText = `Total : ${total.toFixed(2)} / ${poidsTotal.toFixed(2)}`;
+  const groupeId = document.getElementById("filtre-groupe")?.value || "";
+  const afficherResultat = resultats => {
+    if (token !== recapRenderToken || recapTabMode !== "eleve" ||
+        etudiants[etudiantIdx]?.id !== etudiantId) return;
+    const resultat = resultats.find(r => r.etudiant.id === etudiantId);
+    if (!resultat) {
+      recapTotal.textContent = `${totalText} · Note /20 et rang indisponibles`;
+      return;
+    }
+    const noteSur20 = Number(resultat.note_sur_20);
+    const noteText = Number.isFinite(noteSur20) ? `${noteSur20.toFixed(2)} / 20` : "—";
+    const rangText = resultat.classement_groupe == null
+      ? "—"
+      : `${resultat.classement_groupe} / ${resultat.nb_corrigees_groupe}`;
+    recapTotal.textContent = `${totalText} · Note : ${noteText} · Rang : ${rangText}`;
+  };
+  if (recapResultatsCache.has(groupeId)) {
+    afficherResultat(recapResultatsCache.get(groupeId));
+    return;
+  }
+  recapTotal.textContent = `${totalText} · Note /20 et rang : chargement…`;
+
+  const url = groupeId
+    ? `${API}/devoirs/${devoirId}/resultats?groupe_id=${groupeId}`
+    : `${API}/devoirs/${devoirId}/resultats`;
+  fetch(url)
+    .then(res => {
+      if (!res.ok) throw new Error("Impossible de charger la note et le rang");
+      return res.json();
+    })
+    .then(resultats => {
+      recapResultatsCache.set(groupeId, resultats);
+      afficherResultat(resultats);
+    })
+    .catch(() => {
+      if (token !== recapRenderToken || recapTabMode !== "eleve" ||
+          etudiants[etudiantIdx]?.id !== etudiantId) return;
+      recapTotal.textContent = `${totalText} · Erreur de chargement de la note /20 et du rang`;
+    });
 }
 
 async function renderRecapQuestion() {
