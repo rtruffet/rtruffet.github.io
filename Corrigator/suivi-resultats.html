@@ -57,7 +57,10 @@
   <div class="card">
     <div style="display:flex;align-items:center;justify-content:space-between;gap:.75rem;flex-wrap:wrap;margin-bottom:.75rem">
       <h2 style="margin:0">Suivi des resultats</h2>
-      <button class="btn btn-neutral btn-sm" id="reload-btn">Actualiser</button>
+      <div style="display:flex;gap:.5rem;flex-wrap:wrap">
+        <button class="btn btn-neutral btn-sm" id="reload-btn">Actualiser</button>
+        <button class="btn btn-success btn-sm" id="export-csv-btn" disabled>Exporter CSV</button>
+      </div>
     </div>
     <div class="form-row" style="margin-bottom:.75rem">
       <label for="filter-group-name" style="color:#555;font-size:.9rem;align-self:center">Groupe</label>
@@ -216,16 +219,17 @@ function renderTable() {
   const devoirs = devoirsAvecNotes(etudiants)
     .slice()
     .sort(function(a, b){
-      const ua = Number(a.updated_at_ms || 0);
-      const ub = Number(b.updated_at_ms || 0);
-      if (ua !== ub) return ub - ua;
-      return Number(b.id || 0) - Number(a.id || 0);
+      const ca = Number(a.created_at_ms || 0);
+      const cb = Number(b.created_at_ms || 0);
+      if (ca !== cb) return ca - cb;
+      return Number(a.id || 0) - Number(b.id || 0);
     });
 
   const meta = document.getElementById("suivi-meta");
   meta.textContent = etudiants.length + " etudiant(s) affiches · " + devoirs.length + " devoir(s) avec note";
 
   const zone = document.getElementById("suivi-zone");
+  document.getElementById("export-csv-btn").disabled = !etudiants.length || !devoirs.length;
   if (!etudiants.length) {
     zone.innerHTML = '<p style="color:#888">Aucun etudiant pour ce filtre.</p>';
     return;
@@ -265,6 +269,28 @@ function renderTable() {
     + '    <tbody>' + bodyRows + '</tbody>'
     + '  </table>'
     + '</div>';
+}
+
+function exportCsv() {
+  const table = document.querySelector("#suivi-zone table.suivi-table");
+  if (!table) {
+    toast("Aucun tableau a exporter.", 2600);
+    return;
+  }
+
+  const csv = Array.from(table.rows).map(function(row){
+    return Array.from(row.cells).map(function(cell){
+      return '"' + cell.textContent.trim().replace(/"/g, '""') + '"';
+    }).join(";");
+  }).join("\r\n");
+  const url = URL.createObjectURL(new Blob(["\uFEFF", csv], { type: "text/csv;charset=utf-8" }));
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = "suivi-resultats.csv";
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  URL.revokeObjectURL(url);
 }
 
 async function loadData() {
@@ -310,6 +336,7 @@ async function loadData() {
 
 async function refreshAll() {
   const zone = document.getElementById("suivi-zone");
+  document.getElementById("export-csv-btn").disabled = true;
   zone.innerHTML = '<p style="color:#888">Chargement...</p>';
   try {
     await loadData();
@@ -322,6 +349,7 @@ async function refreshAll() {
 }
 
 document.getElementById("reload-btn").addEventListener("click", refreshAll);
+document.getElementById("export-csv-btn").addEventListener("click", exportCsv);
 document.getElementById("filter-group-name").addEventListener("change", renderTable);
 document.getElementById("filter-year").addEventListener("change", renderTable);
 
